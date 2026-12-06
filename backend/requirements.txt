@@ -2,3 +2,10 @@ fastapi
 uvicorn[standard]
 python-dotenv
 pydantic-settings
+sqlalchemy
+psycopg2-binary
+alembic
+pwdlib[argon2]>=0.2.1
+PyJWT>=2.8
+email-validator>=2.1
+requests>=2.31,<3
