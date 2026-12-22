@@ -75,7 +75,13 @@ ShortDescription = Annotated[
 ]
 
 
-class TravelPlanRequest(BaseModel):
+class TravelPlanRequestBase(BaseModel):
+    """Planning constraints as stored with an itinerary.
+
+    Saved plans keep their original start date, which eventually falls in the
+    past, so reading them must not re-apply the "future date" rule.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
     destination: PakistanDestination | None = None
@@ -87,6 +93,11 @@ class TravelPlanRequest(BaseModel):
     preferences: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
     ] | None = None
+
+
+
+class TravelPlanRequest(TravelPlanRequestBase):
+    """A new planning request; the trip must not start in the past."""
 
     @field_validator("start_date")
     @classmethod
@@ -235,7 +246,7 @@ class GeneratedItinerary(BaseModel):
 class TravelItineraryRead(BaseModel):
     id: int
     title: str
-    request: TravelPlanRequest
+    request: TravelPlanRequestBase
     itinerary: GeneratedItinerary
     created_at: datetime
     updated_at: datetime

@@ -6,10 +6,13 @@ from decimal import Decimal
 from fastapi import (
     APIRouter,
     Depends,
+    File,
     Header,
     HTTPException,
     Query,
     Request,
+    Response,
+    UploadFile,
     status,
 )
 from sqlalchemy import func, select
@@ -19,6 +22,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import get_current_admin, get_current_customer
 from app.api.deps import get_db
+from app.core import storage
+from app.core.config import settings
 from app.core.safepay import (
     SafepayAPIError,
     SafepayConfigurationError,
@@ -50,8 +55,10 @@ from app.schemas.payment import (
     PaymentRead,
     PaymentReceipt,
     PaymentStatus,
+    ProofUpload,
     RefundRequest,
     SafepayCheckout,
+    SafepayVerification,
 )
 
 router = APIRouter()
@@ -184,6 +191,7 @@ def _payment_read(
         payment_method=payment.payment_method,
         transaction_reference=payment.transaction_reference,
         proof_url=payment.proof_url,
+        has_uploaded_proof=payment.proof_storage_key is not None,
         status=payment.status,
         created_at=payment.created_at,
         verified_at=payment.verified_at,
@@ -343,6 +351,7 @@ def _new_payment(
     *,
     transaction_reference: str | None = None,
     proof_url: str | None = None,
+    proof_storage_key: str | None = None,
 ) -> Payment:
     return Payment(
         booking_id=booking.id,
@@ -351,6 +360,7 @@ def _new_payment(
         payment_method=method.value,
         transaction_reference=transaction_reference,
         proof_url=proof_url,
+        proof_storage_key=proof_storage_key,
         status=PaymentStatus.PENDING.value,
     )
 
@@ -486,11 +496,31 @@ def submit_bank_transfer(
             status_code=status.HTTP_409_CONFLICT,
             detail="This bank transaction reference has already been submitted",
         )
+    proof_key = payload.proof_key
+    if proof_key is not None:
+        if storage.proof_key_booking_id(proof_key) != booking.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The uploaded proof does not belong to this booking",
+            )
+        try:
+            proof_exists = storage.file_exists(proof_key)
+        except (storage.StorageConfigurationError, storage.StorageUnavailableError):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Payment proof storage is unavailable",
+            ) from None
+        if not proof_exists:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="The uploaded proof was not found; upload it again",
+            )
     payment = _new_payment(
         booking,
         PaymentMethod.BANK_TRANSFER,
         transaction_reference=payload.transaction_reference,
-        proof_url=str(payload.proof_url),
+        proof_url=str(payload.proof_url) if payload.proof_url is not None else None,
+        proof_storage_key=proof_key,
     )
     db.add(payment)
     try:
@@ -533,6 +563,102 @@ def create_cash_payment(
     db.commit()
     db.refresh(payment)
     return _payment_read(payment, booking, _tour_title(db, booking.tour_id))
+
+
+@router.post(
+    "/bookings/{booking_id}/payments/bank-transfer/proof",
+    response_model=ProofUpload,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_bank_transfer_proof(
+    booking_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    customer: User = Depends(get_current_customer),
+) -> ProofUpload:
+    booking = _booking_for_payment(db, booking_id, customer.id)
+    db.rollback()
+    max_bytes = settings.MAX_PROOF_UPLOAD_BYTES
+    data = file.file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"Proof files must be {max_bytes // (1024 * 1024)} MB or smaller",
+        )
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="The uploaded file is empty",
+        )
+    content_type = storage.detect_proof_content_type(data)
+    if content_type is None:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Upload a JPEG, PNG, WebP or PDF file",
+        )
+    key = storage.new_proof_key(booking.id, content_type)
+    try:
+        storage.save_file(key, data, content_type)
+    except (storage.StorageConfigurationError, storage.StorageUnavailableError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payment proof storage is unavailable",
+        ) from None
+    return ProofUpload(proof_key=key, content_type=content_type, size_bytes=len(data))
+
+
+def _proof_response(payment: Payment) -> Response:
+    if payment.proof_storage_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This payment has no uploaded proof",
+        )
+    try:
+        data, content_type = storage.read_file(payment.proof_storage_key)
+    except storage.StoredFileNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="The uploaded proof file is missing",
+        ) from None
+    except (storage.StorageConfigurationError, storage.StorageUnavailableError):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payment proof storage is unavailable",
+        ) from None
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "Content-Disposition": "inline",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.get("/payments/{payment_id}/proof", response_class=Response)
+def get_my_payment_proof(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    customer: User = Depends(get_current_customer),
+) -> Response:
+    payment, _, _ = _payment_for_customer(db, payment_id, customer.id)
+    return _proof_response(payment)
+
+
+@router.get("/admin/payments/{payment_id}/proof", response_class=Response)
+def get_admin_payment_proof(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+) -> Response:
+    payment = db.get(Payment, payment_id)
+    if payment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Payment not found",
+        )
+    return _proof_response(payment)
 
 
 def _tour_title(db: Session, tour_id: int) -> str:
@@ -597,6 +723,119 @@ def get_my_payment(
         db, payment_id, customer.id
     )
     return _payment_read(payment, booking, title)
+
+
+def _provider_confirms_payment(
+    provider_payment: dict,
+    tracker: str,
+    payment: Payment,
+) -> bool:
+    """True only when Safepay itself reports this tracker as completed.
+
+    The tracker is created server-side with the booking amount, so a
+    completed tracker is the provider's confirmation. Amount and currency are
+    still compared whenever Safepay includes them.
+    """
+    provider_tracker = provider_payment.get("tracker")
+    if not isinstance(provider_tracker, dict):
+        return False
+    if provider_tracker.get("token") not in (None, tracker):
+        return False
+    if provider_tracker.get("state") != "TRACKER_ENDED":
+        return False
+    currency = provider_tracker.get("currency")
+    if currency is not None and currency != payment.currency:
+        return False
+    amount = provider_tracker.get("amount")
+    if amount is not None:
+        if isinstance(amount, bool) or not isinstance(amount, (int, float, str)):
+            return False
+        try:
+            reported = Decimal(str(amount))
+        except ArithmeticError:
+            return False
+        if reported not in (payment.amount * 100, payment.amount):
+            return False
+    return True
+
+
+@router.post(
+    "/payments/{payment_id}/safepay/verify",
+    response_model=SafepayVerification,
+)
+def verify_safepay_payment(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    customer: User = Depends(get_current_customer),
+) -> SafepayVerification:
+    """Check a Safepay payment with Safepay after the customer returns.
+
+    Used when the signed webhook has not arrived yet (for example during
+    local development). The payment is marked paid only if Safepay reports
+    the tracker as completed; otherwise the stored status is returned as is.
+    """
+    payment, booking, title = _payment_for_customer(db, payment_id, customer.id)
+    if payment.payment_method != PaymentMethod.SAFEPAY.value or not payment.provider_tracker:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This payment is not a Safepay checkout",
+        )
+    if payment.status != PaymentStatus.PENDING.value:
+        return SafepayVerification(
+            payment=_payment_read(payment, booking, title),
+            verified=payment.status in (
+                PaymentStatus.PAID.value,
+                PaymentStatus.REFUNDED.value,
+            ),
+            provider_state=None,
+        )
+    tracker = payment.provider_tracker
+    db.rollback()
+    try:
+        provider_payment = fetch_payment(tracker)
+    except SafepayConfigurationError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Safepay verification is not configured",
+        ) from None
+    except SafepayConnectionError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Safepay is temporarily unavailable",
+        ) from None
+    except SafepayAPIError:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Safepay payment verification failed",
+        ) from None
+
+    provider_state = _safepay_refund_state(provider_payment)
+    locked_booking = db.scalar(
+        select(Booking).where(Booking.id == booking.id).with_for_update()
+    )
+    locked_payment = db.scalar(
+        select(Payment).where(Payment.id == payment_id).with_for_update()
+    )
+    if locked_booking is None or locked_payment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Payment not found",
+        )
+    verified = False
+    if (
+        locked_payment.status == PaymentStatus.PENDING.value
+        and locked_payment.provider_tracker == tracker
+        and _provider_confirms_payment(provider_payment, tracker, locked_payment)
+    ):
+        _mark_paid(locked_payment, locked_booking)
+        verified = True
+    db.commit()
+    payment, booking, title = _payment_for_customer(db, payment_id, customer.id)
+    return SafepayVerification(
+        payment=_payment_read(payment, booking, title),
+        verified=verified or payment.status == PaymentStatus.PAID.value,
+        provider_state=provider_state,
+    )
 
 
 @router.get(
@@ -723,7 +962,9 @@ def verify_bank_transfer(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only pending bank transfers can be reviewed",
         )
-    if not payment.transaction_reference or not payment.proof_url:
+    if not payment.transaction_reference or not (
+        payment.proof_url or payment.proof_storage_key
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="The bank transfer is missing its reference or proof",
@@ -1036,7 +1277,7 @@ async def safepay_webhook(
         body_size += len(chunk)
         if body_size > MAX_WEBHOOK_BODY_BYTES:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail="Webhook body is too large",
             )
         chunks.append(chunk)

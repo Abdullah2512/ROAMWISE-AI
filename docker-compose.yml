@@ -1,0 +1,20 @@
+# Local development database only. Production uses Supabase PostgreSQL.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: roamwise
+      POSTGRES_PASSWORD: roamwise_local_dev
+      POSTGRES_DB: roamwise
+    ports:
+      - "${ROAMWISE_DB_PORT:-5434}:5432"
+    volumes:
+      - roamwise_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roamwise -d roamwise"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  roamwise_pgdata:

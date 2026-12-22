@@ -659,3 +659,35 @@ def cancel_admin_booking(
     return _admin_booking_read(
         booking, tour_title, customer_id, customer_name, customer_email
     )
+
+
+@router.post(
+    "/admin/bookings/{booking_id}/complete",
+    response_model=AdminBookingRead,
+)
+def complete_booking(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+) -> AdminBookingRead:
+    booking, _, _, _, _ = _get_admin_booking_or_404(
+        db, booking_id, lock=True
+    )
+    if booking.status != BookingStatus.CONFIRMED.value:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only confirmed bookings can be completed",
+        )
+    if booking.departure_date >= date.today():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A booking can be completed only after its departure date",
+        )
+    booking.status = BookingStatus.COMPLETED.value
+    db.commit()
+    booking, tour_title, customer_id, customer_name, customer_email = (
+        _get_admin_booking_or_404(db, booking_id)
+    )
+    return _admin_booking_read(
+        booking, tour_title, customer_id, customer_name, customer_email
+    )

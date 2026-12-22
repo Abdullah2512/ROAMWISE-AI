@@ -20,6 +20,8 @@ class Payment(Base):
     __tablename__ = "payments"
 
     __table_args__ = (
+        # Matches migration 5ea8f719c3d2: uniqueness via a unique index.
+        Index("ix_payments_provider_tracker", "provider_tracker", unique=True),
         Index(
             "uq_payments_bank_transfer_reference",
             "transaction_reference",
@@ -64,10 +66,13 @@ class Payment(Base):
     )
 
     provider_tracker: Mapped[str | None] = mapped_column(
-        String(100), unique=True, nullable=True
+        String(100), nullable=True
     )
 
     proof_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    proof_storage_key: Mapped[str | None] = mapped_column(
+        String(255), nullable=True
+    )
 
     verified_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True

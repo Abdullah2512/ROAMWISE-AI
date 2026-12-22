@@ -231,6 +231,12 @@ def update_tour(
         mode="json", exclude_unset=True
     ).items():
         setattr(tour, field, value)
+    if len(tour.itinerary or []) > tour.duration_days:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Itinerary cannot have more days than the tour",
+        )
     try:
         db.commit()
     except IntegrityError:
