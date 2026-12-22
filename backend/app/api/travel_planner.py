@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -12,6 +14,7 @@ from app.schemas.travel_planner import (
     TravelItineraryPage,
     TravelItineraryRead,
     TravelPlanRequest,
+    TravelPlanRequestBase,
 )
 from app.services.travel_planner import generate_itinerary
 
@@ -33,7 +36,7 @@ def _itinerary_read(record: TravelItinerary) -> TravelItineraryRead:
     return TravelItineraryRead(
         id=record.id,
         title=record.title,
-        request=TravelPlanRequest.model_validate(record.request_data),
+        request=TravelPlanRequestBase.model_validate(record.request_data),
         itinerary=GeneratedItinerary.model_validate(record.itinerary_data),
         created_at=record.created_at,
         updated_at=record.updated_at,
@@ -57,6 +60,19 @@ def _get_owned_itinerary(
             detail="Itinerary not found",
         )
     return itinerary
+
+
+def _new_plan_request(data: dict) -> TravelPlanRequest:
+    """Validate constraints for a fresh generation (start date must not be past)."""
+    try:
+        return TravelPlanRequest.model_validate(data)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=jsonable_encoder(
+                exc.errors(include_url=False, include_context=False)
+            ),
+        ) from None
 
 
 def _save_generated_itinerary(
@@ -160,7 +176,7 @@ def modify_travel_itinerary(
         exclude_unset=True,
     )
     request_data.update(updates)
-    updated_request = TravelPlanRequest.model_validate(request_data)
+    updated_request = _new_plan_request(request_data)
     previous_itinerary = GeneratedItinerary.model_validate(record.itinerary_data)
     db.rollback()
     generated = generate_itinerary(
@@ -188,7 +204,7 @@ def regenerate_travel_itinerary(
     record = _get_owned_itinerary(db, itinerary_id, customer.id)
     record_id = record.id
     customer_id = customer.id
-    saved_request = TravelPlanRequest.model_validate(record.request_data)
+    saved_request = _new_plan_request(record.request_data)
     previous_itinerary = GeneratedItinerary.model_validate(record.itinerary_data)
     db.rollback()
     generated = generate_itinerary(

@@ -1,44 +1,31 @@
-import type { CurrencyCode, ItineraryDay, Trip } from "@/types/travel";
+/** Display helpers. Money from the API arrives as decimal strings. */
 
-const CURRENCY_SYMBOLS: Record<CurrencyCode, string> = {
-  PKR: "Rs ",
-  USD: "$",
-  EUR: "€",
-  GBP: "£",
-  JPY: "¥",
-};
-
-export function formatCurrency(
-  amount: number,
-  currency: CurrencyCode = "PKR"
-): string {
-  const symbol = CURRENCY_SYMBOLS[currency] ?? "Rs ";
-  const rounded = Math.round(amount);
-  return `${symbol}${rounded.toLocaleString("en-US")}`;
+export function toNumber(value: string | number | null | undefined): number {
+  if (value === null || value === undefined || value === "") return 0;
+  const parsed = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function formatDateRange(startDate: string, endDate: string): string {
-  const start = parseIsoDate(startDate);
-  const end = parseIsoDate(endDate);
-  if (!start || !end) return `${startDate} – ${endDate}`;
+export function formatPKR(value: string | number | null | undefined): string {
+  return `Rs ${Math.round(toNumber(value)).toLocaleString("en-US")}`;
+}
 
-  const sameMonth =
-    start.getMonth() === end.getMonth() &&
-    start.getFullYear() === end.getFullYear();
+export function parseIsoDate(dateStr: string): Date | null {
+  if (!dateStr) return null;
+  const parts = dateStr.slice(0, 10).split("-").map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
 
-  const startStr = start.toLocaleDateString("en-US", {
+export function formatDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return "—";
+  const parsed = parseIsoDate(dateStr);
+  if (!parsed) return dateStr;
+  return parsed.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
+    year: "numeric",
   });
-  const endStr = sameMonth
-    ? end.toLocaleDateString("en-US", { day: "numeric", year: "numeric" })
-    : end.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      });
-
-  return `${startStr} – ${endStr}`;
 }
 
 export function formatShortDate(dateStr: string): string {
@@ -51,47 +38,48 @@ export function formatShortDate(dateStr: string): string {
   });
 }
 
-export function parseIsoDate(dateStr: string): Date | null {
-  if (!dateStr) return null;
-  const parts = dateStr.split("-").map(Number);
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return null;
-  return new Date(parts[0], parts[1] - 1, parts[2]);
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return value;
+  return parsed.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
-export function calculateTripDays(startDate: string, endDate: string): number {
-  const start = parseIsoDate(startDate);
-  const end = parseIsoDate(endDate);
-  if (!start || !end) return 1;
-  const diffMs = end.getTime() - start.getTime();
-  const days = Math.floor(diffMs / (1000 * 60 * 60 * 24)) + 1;
-  return Math.max(1, days);
+export function addDaysToIsoDate(dateStr: string, days: number): string {
+  const parsed = parseIsoDate(dateStr);
+  if (!parsed) return dateStr;
+  parsed.setDate(parsed.getDate() + days);
+  return toIsoDate(parsed);
 }
 
-export function addDaysToIsoDate(dateStr: string, daysToAdd: number): string {
-  const base = parseIsoDate(dateStr) ?? new Date();
-  const next = new Date(base);
-  next.setDate(next.getDate() + daysToAdd);
-  const yyyy = next.getFullYear();
-  const mm = String(next.getMonth() + 1).padStart(2, "0");
-  const dd = String(next.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+export function toIsoDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
-export function getDayTotalCost(day: ItineraryDay): number {
-  return day.activities.reduce((sum, act) => sum + (act.cost || 0), 0);
+export function todayIso(): string {
+  return toIsoDate(new Date());
 }
 
-export function getTripTotalCost(trip: Trip): number {
-  return trip.days.reduce((sum, day) => sum + getDayTotalCost(day), 0);
+export function initials(name: string): string {
+  return (
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? "")
+      .join("") || "RW"
+  );
 }
 
-export function getTripActivityCount(trip: Trip): number {
-  return trip.days.reduce((sum, day) => sum + day.activities.length, 0);
-}
-
-export function formatDuration(minutes: number): string {
-  if (minutes < 60) return `${minutes}m`;
-  const hrs = Math.floor(minutes / 60);
-  const mins = minutes % 60;
-  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
+export function titleCase(value: string): string {
+  return value.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }

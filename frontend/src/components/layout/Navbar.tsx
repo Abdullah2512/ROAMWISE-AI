@@ -6,31 +6,44 @@ import { usePathname } from "next/navigation";
 import {
   Compass,
   LayoutDashboard,
+  Map,
   MapPin,
   Menu,
   Plus,
-  Settings,
+  Shield,
+  Sparkles,
   User,
   X,
 } from "lucide-react";
 import { useRoamWise } from "@/context/RoamWiseProvider";
 import { Button } from "@/components/ui/Button";
+import { initials } from "@/lib/format";
 
-const NAV_LINKS = [
-  { href: "/", label: "Explore", icon: Compass },
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/planner", label: "Trip Planner", icon: MapPin },
-  { href: "/profile", label: "Profile & Settings", icon: Settings },
+const PUBLIC_LINKS = [
+  { href: "/tours", label: "Tours", icon: Compass },
+  { href: "/destinations", label: "Destinations", icon: Map },
+  { href: "/planner", label: "AI Planner", icon: Sparkles },
 ];
+const CUSTOMER_LINKS = [
+  { href: "/dashboard", label: "My Bookings", icon: LayoutDashboard },
+  { href: "/trips", label: "My Plans", icon: MapPin },
+];
+const ADMIN_LINKS = [{ href: "/admin", label: "Admin", icon: Shield }];
 
 export function Navbar() {
   const pathname = usePathname();
   const { isAuthenticated, user, backendStatus } = useRoamWise();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const NAV_LINKS = [
+    ...PUBLIC_LINKS,
+    ...(isAuthenticated && user?.role === "customer" ? CUSTOMER_LINKS : []),
+    ...(isAuthenticated && user?.role === "admin" ? ADMIN_LINKS : []),
+  ];
+  const accountHref = user?.role === "admin" ? "/admin" : "/profile";
+
   const isActive = (href: string) => {
-    if (href === "/") return pathname === "/";
-    return pathname.startsWith(href);
+    return pathname === href || pathname.startsWith(`${href}/`);
   };
 
   const dotColor =
@@ -57,7 +70,7 @@ export function Navbar() {
             </span>
             <span className="mt-0.5 flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-widest text-foreground-muted">
               <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
-              Route Studio
+              Pakistan Tours
             </span>
           </div>
         </Link>
@@ -96,15 +109,15 @@ export function Navbar() {
               Plan Trip
             </Button>
           </Link>
-          {isAuthenticated ? (
+          {isAuthenticated && user ? (
             <Link
-              href="/profile"
+              href={accountHref}
               className="flex items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:border-foreground/25 hover:bg-surface-muted/40"
             >
               <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-accent/15 font-mono text-[11px] font-semibold text-accent">
-                {user.avatarInitials}
+                {initials(user.full_name)}
               </span>
-              <span className="max-w-[110px] truncate">{user.fullName}</span>
+              <span className="max-w-[110px] truncate">{user.full_name}</span>
             </Link>
           ) : (
             <Link href="/sign-in">
@@ -163,17 +176,19 @@ export function Navbar() {
                 className="w-full"
                 leftIcon={<Plus className="h-4 w-4" />}
               >
-                New Trip Itinerary
+                Plan with AI
               </Button>
             </Link>
-            {isAuthenticated ? (
+            {isAuthenticated && user ? (
               <Link
-                href="/profile"
+                href={accountHref}
                 onClick={() => setMobileOpen(false)}
                 className="flex items-center justify-between rounded-xl border border-border px-3.5 py-2.5 text-sm font-medium text-foreground"
               >
-                <span>{user.fullName}</span>
-                <span className="text-xs text-foreground-muted">Profile</span>
+                <span>{user.full_name}</span>
+                <span className="text-xs text-foreground-muted">
+                  {user.role === "admin" ? "Admin" : "Profile"}
+                </span>
               </Link>
             ) : (
               <Link href="/sign-in" onClick={() => setMobileOpen(false)}>

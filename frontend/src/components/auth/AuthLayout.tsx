@@ -61,10 +61,10 @@ export function AuthLayout({
             Home
           </Link>
           <Link
-            href="/dashboard"
+            href="/tours"
             className="text-xs font-medium text-accent hover:underline"
           >
-            Dashboard →
+            Browse tours →
           </Link>
         </div>
 

@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     LLM_BASE_URL: AnyHttpUrl = "https://api.openai.com/v1"
     LLM_MODEL: str = Field(default="gpt-4o-mini", min_length=1, max_length=100)
     LLM_TIMEOUT_SECONDS: int = Field(default=45, ge=5, le=120)
+    STORAGE_BACKEND: str = "local"
+    UPLOAD_DIR: str = "uploads"
+    MAX_PROOF_UPLOAD_BYTES: int = Field(default=5 * 1024 * 1024, gt=0)
+    SUPABASE_URL: AnyHttpUrl | None = None
+    SUPABASE_SERVICE_ROLE_KEY: SecretStr | None = None
+    SUPABASE_STORAGE_BUCKET: str = "payment-proofs"
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -35,6 +41,22 @@ class Settings(BaseSettings):
     def validate_jwt_secret(cls, value: SecretStr) -> SecretStr:
         if len(value.get_secret_value()) < 32:
             raise ValueError("JWT_SECRET_KEY must contain at least 32 characters")
+        return value
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """FRONTEND_URL may hold several comma-separated origins."""
+        return [
+            origin.strip().rstrip("/")
+            for origin in self.FRONTEND_URL.split(",")
+            if origin.strip()
+        ]
+
+    @field_validator("STORAGE_BACKEND")
+    @classmethod
+    def validate_storage_backend(cls, value: str) -> str:
+        if value not in {"local", "supabase"}:
+            raise ValueError("STORAGE_BACKEND must be local or supabase")
         return value
 
     @field_validator("SAFEPAY_ENVIRONMENT")

@@ -96,8 +96,21 @@ webhook uses the raw request body and the `X-SFPY-SIGNATURE` HMAC-SHA512
 header. Payment success is recorded only after the signed event, tracker
 state, amount, and currency are checked.
 
-Bank-transfer proof is submitted as an HTTPS URL to an already-uploaded proof
-file. This API does not upload files or fetch the submitted URL. Bank transfers
+Bank-transfer proof is either uploaded to the API (`POST
+/bookings/{booking_id}/payments/bank-transfer/proof`, JPEG/PNG/WebP/PDF checked
+by file signature, at most `MAX_PROOF_UPLOAD_BYTES`) and referenced by the
+returned `proof_key`, or submitted as an HTTPS URL to a file hosted elsewhere.
+Exactly one of `proof_key` or `proof_url` is required. Uploaded files are
+private: only the payment owner and administrators can download them, through
+access-checked endpoints. They are stored on local disk (`STORAGE_BACKEND=local`,
+`UPLOAD_DIR`) or in a private Supabase Storage bucket (`STORAGE_BACKEND=supabase`).
+The API never fetches a submitted `proof_url`.
+
+Safepay cannot reach a webhook on `localhost`, so the frontend's return page
+calls `POST /payments/{payment_id}/safepay/verify`. That endpoint asks Safepay
+for the tracker and marks the payment paid only if Safepay reports
+`TRACKER_ENDED` with a matching tracker, amount and currency. It never trusts
+the browser redirect alone. Bank transfers
 and cash stay pending until an administrator verifies them. Safepay refunds
 are initiated through Safepay and stay pending verification until Safepay
 confirms the refunded tracker state; bank and cash refunds require an
@@ -110,13 +123,17 @@ All paths below are under `/api`.
 | Method | Path | Access |
 | --- | --- | --- |
 | `POST` | `/bookings/{booking_id}/payments/safepay-checkout` | Customer |
+| `POST` | `/bookings/{booking_id}/payments/bank-transfer/proof` | Booking owner (multipart `file`) |
 | `POST` | `/bookings/{booking_id}/payments/bank-transfer` | Customer |
 | `POST` | `/bookings/{booking_id}/payments/cash` | Customer |
 | `GET` | `/payments/me` | Customer |
 | `GET` | `/payments/{payment_id}` | Payment owner |
 | `GET` | `/payments/{payment_id}/receipt` | Payment owner, verified payment |
+| `GET` | `/payments/{payment_id}/proof` | Payment owner |
+| `POST` | `/payments/{payment_id}/safepay/verify` | Payment owner |
 | `GET` | `/admin/payments` | Admin |
 | `GET` | `/admin/payments/{payment_id}` | Admin |
+| `GET` | `/admin/payments/{payment_id}/proof` | Admin |
 | `POST` | `/admin/payments/{payment_id}/verify-bank-transfer` | Admin |
 | `POST` | `/admin/payments/{payment_id}/verify-cash` | Admin |
 | `POST` | `/admin/payments/{payment_id}/refund` | Admin |
@@ -134,5 +151,22 @@ migration (and any earlier pending migrations) with:
 python -m alembic upgrade head
 ```
 
-Check the current revision with `python -m alembic current`. Run the focused
-payment tests with `python -m unittest discover -s tests -v`.
+Check the current revision with `python -m alembic current`. Run all backend
+tests (they use in-memory SQLite and need no `.env`) with
+`python -m unittest discover -s tests -t . -v`.
+
+## Tours, itineraries and bookings
+
+- Tours have an `itinerary` list of `{day, title, description}` (days numbered
+  1..n in order, no more days than `duration_days`).
+- `GET /admin/tours/{tour_id}` returns a tour to an admin even when it is hidden.
+- `POST /admin/bookings/{booking_id}/complete` marks a confirmed booking
+  completed once its departure date has passed.
+
+## Admin account and sample catalog
+
+```powershell
+$env:ROAMWISE_ADMIN_PASSWORD = "<a strong password>"   # or omit to be prompted
+python -m app.scripts.create_admin --email admin@example.com --name "RoamWise Admin"
+python -m app.scripts.seed_catalog   # idempotent: 8 Pakistan tours + departures
+```

@@ -181,6 +181,16 @@ def list_admin_tours(
     return TourPage(items=tours, total=total, page=page, page_size=page_size)
 
 
+@router.get("/admin/tours/{tour_id}", response_model=TourRead)
+def get_admin_tour(
+    tour_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+) -> Tour:
+    """Any tour, published or hidden, for editing in the admin dashboard."""
+    return _get_tour_or_404(db, tour_id)
+
+
 @router.get("/tours/{tour_id}", response_model=TourRead)
 def get_tour(tour_id: int, db: Session = Depends(get_db)) -> Tour:
     tour = db.scalar(
@@ -231,6 +241,12 @@ def update_tour(
         mode="json", exclude_unset=True
     ).items():
         setattr(tour, field, value)
+    if len(tour.itinerary or []) > tour.duration_days:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Itinerary cannot have more days than the tour",
+        )
     try:
         db.commit()
     except IntegrityError:

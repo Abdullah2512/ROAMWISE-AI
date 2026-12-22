@@ -35,14 +35,23 @@ class BankTransferSubmission(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     transaction_reference: NonEmptyReference
-    proof_url: AnyHttpUrl
+    proof_url: AnyHttpUrl | None = None
+    proof_key: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ] | None = None
 
     @field_validator("proof_url")
     @classmethod
-    def require_secure_proof_url(cls, value: AnyHttpUrl) -> AnyHttpUrl:
-        if value.scheme != "https":
+    def require_secure_proof_url(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        if value is not None and value.scheme != "https":
             raise ValueError("Proof URL must use HTTPS")
         return value
+
+    @model_validator(mode="after")
+    def require_one_proof(self) -> "BankTransferSubmission":
+        if (self.proof_url is None) == (self.proof_key is None):
+            raise ValueError("Provide exactly one of proof_url or proof_key")
+        return self
 
 
 class BankTransferVerification(BaseModel):
@@ -89,6 +98,7 @@ class PaymentRead(BaseModel):
     payment_method: PaymentMethod
     transaction_reference: str | None
     proof_url: AnyHttpUrl | None
+    has_uploaded_proof: bool = False
     status: PaymentStatus
     created_at: datetime
     verified_at: datetime | None
@@ -140,3 +150,15 @@ class PaymentReceipt(BaseModel):
     status: PaymentStatus
     paid_at: datetime
     issued_at: datetime
+
+
+class ProofUpload(BaseModel):
+    proof_key: str
+    content_type: str
+    size_bytes: int
+
+
+class SafepayVerification(BaseModel):
+    payment: PaymentRead
+    verified: bool
+    provider_state: str | None

@@ -7,27 +7,14 @@ import React, {
   useEffect,
   useMemo,
   useState,
-  useSyncExternalStore,
 } from "react";
-import { CheckCircle2, Info, AlertCircle, X } from "lucide-react";
-import {
-  DEFAULT_USER_PROFILE,
-  DEFAULT_USER_SETTINGS,
-  SAMPLE_TRIPS,
-} from "@/data/sample-data";
-import {
-  healthService,
-  setStoredAccessToken,
-  tripService,
-} from "@/lib/api";
-import type { Trip, UserProfile, UserSettings } from "@/types/travel";
-
-const TRIPS_STORAGE_KEY = "roamwise_trips_v2";
-const PROFILE_STORAGE_KEY = "roamwise_profile_v2";
-const SETTINGS_STORAGE_KEY = "roamwise_settings_v2";
-const AUTH_SESSION_KEY = "roamwise_authenticated_v1";
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { ApiError, getAccessToken, onSessionChange } from "@/lib/api";
+import { authService, healthService } from "@/lib/services";
+import type { User } from "@/types/api";
 
 export type BackendStatus = "checking" | "connected" | "offline";
+export type SessionStatus = "loading" | "authenticated" | "anonymous";
 
 export interface ToastItem {
   id: string;
@@ -40,286 +27,104 @@ interface RoamWiseContextValue {
   backendStatus: BackendStatus;
   backendMessage: string;
   recheckBackend: () => Promise<void>;
-
-  isHydrated: boolean;
-  trips: Trip[];
-  isLoadingTrips: boolean;
-  tripsError: string | null;
-  refreshTrips: () => Promise<void>;
-  getTripById: (id: string) => Trip | undefined;
-  addTrip: (trip: Trip) => void;
-  updateTrip: (tripId: string, updater: (prev: Trip) => Trip) => void;
-  deleteTrip: (tripId: string) => void;
-  duplicateTrip: (tripId: string) => Trip | null;
-  resetSampleData: () => void;
-
+  sessionStatus: SessionStatus;
   isAuthenticated: boolean;
-  user: UserProfile;
-  settings: UserSettings;
-  completeAuthSession: (profilePatch?: Partial<UserProfile>, token?: string) => void;
-  signOut: () => void;
-  updateProfile: (patch: Partial<UserProfile>) => void;
-  updateSettings: (patch: Partial<UserSettings>) => void;
-
+  user: User | null;
+  signIn: (email: string, password: string) => Promise<User>;
+  signOut: () => Promise<void>;
+  refreshUser: () => Promise<void>;
   pushToast: (toast: Omit<ToastItem, "id">) => void;
 }
 
 const RoamWiseContext = createContext<RoamWiseContextValue | null>(null);
 
-function safeReadJson<T>(key: string, fallback: T): T {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-function safeWriteJson<T>(key: string, value: T): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-const emptySubscribe = () => () => {};
-
 export function RoamWiseProvider({ children }: { children: React.ReactNode }) {
-  const isHydrated = useSyncExternalStore(
-    emptySubscribe,
-    () => true,
-    () => false
-  );
-
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
-  const [backendMessage, setBackendMessage] = useState("Connecting to FastAPI...");
-
-  const [trips, setTrips] = useState<Trip[]>([]);
-  const [isLoadingTrips, setIsLoadingTrips] = useState(true);
-  const [tripsError, setTripsError] = useState<string | null>(null);
-
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [user, setUser] = useState<UserProfile>(DEFAULT_USER_PROFILE);
-  const [settings, setSettings] = useState<UserSettings>(DEFAULT_USER_SETTINGS);
-
+  const [backendMessage, setBackendMessage] = useState("Connecting to API…");
+  const [sessionStatus, setSessionStatus] = useState<SessionStatus>("loading");
+  const [user, setUser] = useState<User | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
-  const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
-    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { ...toast, id }]);
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 4500);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
-  }, []);
+  const pushToast = useCallback(
+    (toast: Omit<ToastItem, "id">) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+      setTimeout(() => dismissToast(id), 4500);
+    },
+    [dismissToast]
+  );
 
   const recheckBackend = useCallback(async () => {
     setBackendStatus("checking");
+    setBackendMessage("Connecting to API…");
     try {
-      const res = await healthService.check();
+      await healthService.check();
       setBackendStatus("connected");
-      setBackendMessage(res.message || "FastAPI Connected");
+      setBackendMessage("API connected");
     } catch {
       setBackendStatus("offline");
-      setBackendMessage("FastAPI offline · Using local workspace");
+      setBackendMessage("API unreachable");
     }
   }, []);
 
-  const refreshTrips = useCallback(async () => {
-    setIsLoadingTrips(true);
-    setTripsError(null);
+  const refreshUser = useCallback(async () => {
+    if (!getAccessToken()) {
+      setUser(null);
+      setSessionStatus("anonymous");
+      return;
+    }
     try {
-      const remoteTrips = await tripService.listTrips();
-      if (Array.isArray(remoteTrips)) {
-        setTrips(remoteTrips);
-        safeWriteJson(TRIPS_STORAGE_KEY, remoteTrips);
-        setIsLoadingTrips(false);
+      const me = await authService.me();
+      setUser(me);
+      setSessionStatus("authenticated");
+    } catch (error) {
+      // A network failure keeps the stored session; auth failures end it.
+      if (error instanceof ApiError && error.isNetworkError) {
+        setSessionStatus((prev) => (prev === "loading" ? "anonymous" : prev));
         return;
       }
-    } catch {
-      // Backend /api/trips is optional until implemented; fall back to persisted local sample data
+      setUser(null);
+      setSessionStatus("anonymous");
     }
-
-    const stored = safeReadJson<Trip[] | null>(TRIPS_STORAGE_KEY, null);
-    if (stored !== null) {
-      setTrips(stored);
-    } else {
-      setTrips(SAMPLE_TRIPS);
-      safeWriteJson(TRIPS_STORAGE_KEY, SAMPLE_TRIPS);
-    }
-    setIsLoadingTrips(false);
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const hydrateWorkspace = async () => {
-      await Promise.resolve();
-      if (!active) return;
+    // Initial load: check the API and restore any stored session.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void recheckBackend();
+    void refreshUser();
+  }, [recheckBackend, refreshUser]);
 
-      const storedProfile = safeReadJson<UserProfile>(
-        PROFILE_STORAGE_KEY,
-        DEFAULT_USER_PROFILE
-      );
-      const storedSettings = safeReadJson<UserSettings>(
-        SETTINGS_STORAGE_KEY,
-        DEFAULT_USER_SETTINGS
-      );
-      const storedAuth = safeReadJson<boolean>(AUTH_SESSION_KEY, true);
-
-      setUser(storedProfile);
-      setSettings(storedSettings);
-      setIsAuthenticated(storedAuth);
-
-      await Promise.all([recheckBackend(), refreshTrips()]);
-    };
-
-    void hydrateWorkspace();
-    return () => {
-      active = false;
-    };
-  }, [recheckBackend, refreshTrips]);
-
-  const getTripById = useCallback(
-    (id: string) => trips.find((t) => t.id === id),
-    [trips]
-  );
-
-  const addTrip = useCallback((trip: Trip) => {
-    setTrips((prev) => {
-      const next = [trip, ...prev];
-      safeWriteJson(TRIPS_STORAGE_KEY, next);
-      return next;
-    });
-  }, []);
-
-  const updateTrip = useCallback(
-    (tripId: string, updater: (prev: Trip) => Trip) => {
-      setTrips((prev) => {
-        const next = prev.map((t) =>
-          t.id === tripId
-            ? { ...updater(t), updatedAt: new Date().toISOString() }
-            : t
-        );
-        safeWriteJson(TRIPS_STORAGE_KEY, next);
-        return next;
-      });
-    },
+  useEffect(
+    () =>
+      onSessionChange(() => {
+        if (!getAccessToken()) {
+          setUser(null);
+          setSessionStatus("anonymous");
+        }
+      }),
     []
   );
 
-  const deleteTrip = useCallback((tripId: string) => {
-    setTrips((prev) => {
-      const next = prev.filter((t) => t.id !== tripId);
-      safeWriteJson(TRIPS_STORAGE_KEY, next);
-      return next;
-    });
+  const signIn = useCallback(async (email: string, password: string) => {
+    const me = await authService.login({ email, password });
+    setUser(me);
+    setSessionStatus("authenticated");
+    return me;
   }, []);
 
-  const duplicateTrip = useCallback(
-    (tripId: string) => {
-      const existing = trips.find((t) => t.id === tripId);
-      if (!existing) return null;
-      const copy: Trip = {
-        ...existing,
-        id: `trip-${Date.now()}`,
-        title: `${existing.title} (Copy)`,
-        status: "planning",
-        updatedAt: new Date().toISOString(),
-        days: existing.days.map((day) => ({
-          ...day,
-          activities: day.activities.map((act) => ({
-            ...act,
-            id: `${act.id}-copy-${Math.random().toString(36).slice(2, 6)}`,
-          })),
-        })),
-      };
-      addTrip(copy);
-      return copy;
-    },
-    [trips, addTrip]
-  );
-
-  const resetSampleData = useCallback(() => {
-    setTrips(SAMPLE_TRIPS);
-    safeWriteJson(TRIPS_STORAGE_KEY, SAMPLE_TRIPS);
-    setUser(DEFAULT_USER_PROFILE);
-    safeWriteJson(PROFILE_STORAGE_KEY, DEFAULT_USER_PROFILE);
-    setSettings(DEFAULT_USER_SETTINGS);
-    safeWriteJson(SETTINGS_STORAGE_KEY, DEFAULT_USER_SETTINGS);
-    pushToast({
-      variant: "info",
-      title: "Sample workspace restored",
-      description: "4 curated sample itineraries and default profile restored.",
-    });
-  }, [pushToast]);
-
-  const completeAuthSession = useCallback(
-    (profilePatch?: Partial<UserProfile>, token?: string) => {
-      if (token) {
-        setStoredAccessToken(token);
-      }
-      setIsAuthenticated(true);
-      safeWriteJson(AUTH_SESSION_KEY, true);
-      if (profilePatch) {
-        setUser((prev) => {
-          const next = { ...prev, ...profilePatch };
-          safeWriteJson(PROFILE_STORAGE_KEY, next);
-          return next;
-        });
-      }
-    },
-    []
-  );
-
-  const signOut = useCallback(() => {
-    setStoredAccessToken(null);
-    setIsAuthenticated(false);
-    safeWriteJson(AUTH_SESSION_KEY, false);
-    pushToast({
-      variant: "info",
-      title: "Signed out",
-      description: "You can sign back in anytime.",
-    });
-  }, [pushToast]);
-
-  const updateProfile = useCallback((patch: Partial<UserProfile>) => {
-    setUser((prev) => {
-      const fullName = patch.fullName ?? prev.fullName;
-      const initials = fullName
-        .split(" ")
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((n) => n[0]?.toUpperCase() ?? "")
-        .join("");
-      const next: UserProfile = {
-        ...prev,
-        ...patch,
-        avatarInitials: initials || prev.avatarInitials,
-      };
-      safeWriteJson(PROFILE_STORAGE_KEY, next);
-      return next;
-    });
-  }, []);
-
-  const updateSettings = useCallback((patch: Partial<UserSettings>) => {
-    setSettings((prev) => {
-      const next: UserSettings = {
-        ...prev,
-        ...patch,
-        notifications: patch.notifications
-          ? { ...prev.notifications, ...patch.notifications }
-          : prev.notifications,
-      };
-      safeWriteJson(SETTINGS_STORAGE_KEY, next);
-      return next;
-    });
+  const signOut = useCallback(async () => {
+    try {
+      await authService.logout();
+    } catch {
+      // Tokens are cleared locally even if the server could not be reached.
+    }
+    setUser(null);
+    setSessionStatus("anonymous");
   }, []);
 
   const value = useMemo<RoamWiseContextValue>(
@@ -327,48 +132,23 @@ export function RoamWiseProvider({ children }: { children: React.ReactNode }) {
       backendStatus,
       backendMessage,
       recheckBackend,
-      isHydrated,
-      trips,
-      isLoadingTrips,
-      tripsError,
-      refreshTrips,
-      getTripById,
-      addTrip,
-      updateTrip,
-      deleteTrip,
-      duplicateTrip,
-      resetSampleData,
-      isAuthenticated,
+      sessionStatus,
+      isAuthenticated: sessionStatus === "authenticated" && user !== null,
       user,
-      settings,
-      completeAuthSession,
+      signIn,
       signOut,
-      updateProfile,
-      updateSettings,
+      refreshUser,
       pushToast,
     }),
     [
       backendStatus,
       backendMessage,
       recheckBackend,
-      isHydrated,
-      trips,
-      isLoadingTrips,
-      tripsError,
-      refreshTrips,
-      getTripById,
-      addTrip,
-      updateTrip,
-      deleteTrip,
-      duplicateTrip,
-      resetSampleData,
-      isAuthenticated,
+      sessionStatus,
       user,
-      settings,
-      completeAuthSession,
+      signIn,
       signOut,
-      updateProfile,
-      updateSettings,
+      refreshUser,
       pushToast,
     ]
   );
