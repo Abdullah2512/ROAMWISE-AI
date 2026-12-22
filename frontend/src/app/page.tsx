@@ -4,13 +4,11 @@ import React from "react";
 import Link from "next/link";
 import {
   ArrowRight,
+  CalendarCheck,
   Compass,
   CreditCard,
-  MapPin,
-  RefreshCw,
-  Route,
+  ShieldCheck,
   Sparkles,
-  Train,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -20,34 +18,42 @@ import { DestinationArtwork } from "@/components/ui/DestinationArtwork";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { POPULAR_DESTINATIONS } from "@/data/sample-data";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { ErrorState } from "@/components/ui/StateViews";
+import { TourCard } from "@/components/tours/TourCard";
 import { useRoamWise } from "@/context/RoamWiseProvider";
+import { artworkSlugFor } from "@/lib/destinations";
+import { tourService } from "@/lib/services";
+import { useApi } from "@/lib/useApi";
 
 const FEATURES = [
   {
-    icon: Route,
-    title: "Smart Route Flow",
-    description: "Group valleys, forts, and food streets cleanly by zone.",
+    icon: CalendarCheck,
+    title: "Live Departures",
+    description: "See real departure dates and remaining seats before you book.",
   },
   {
     icon: CreditCard,
-    title: "Live PKR & USD Ledgers",
-    description: "Track stays, jeep rides, dining, and passes per day.",
+    title: "Flexible Payments",
+    description: "Pay by Safepay checkout, bank transfer with proof, or cash.",
   },
   {
-    icon: Train,
-    title: "Clear Transit Legs",
-    description: "See drive times, walking legs, and pass timings between stops.",
+    icon: ShieldCheck,
+    title: "Verified Bookings",
+    description: "Bookings confirm only after the payment is verified.",
   },
   {
-    icon: RefreshCw,
-    title: "FastAPI Replanning",
-    description: "Adapt routes when weather or road conditions shift.",
+    icon: Sparkles,
+    title: "AI Travel Planner",
+    description: "Generate a day-by-day Pakistan itinerary within your budget.",
   },
 ];
 
 export default function LandingPage() {
   const { backendStatus, backendMessage } = useRoamWise();
+  const tours = useApi("landing-tours", () => tourService.list({ page_size: 6 }));
+  const destinations = useApi("landing-destinations", () => tourService.destinations());
+  const featured = tours.data?.items.find((t) => t.itinerary.length > 0) ?? null;
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -96,15 +102,16 @@ export default function LandingPage() {
                 </h1>
 
                 <p className="max-w-xl text-sm leading-relaxed text-foreground-muted sm:text-base">
-                  Plan routes across Hunza, Skardu, Swat, Naran, Lahore,
-                  Islamabad, and Karachi with clear daily costs and transit legs.
+                  Book curated tours to Hunza, Skardu, Swat, Naran, Lahore and
+                  Karachi with live departures, transparent PKR pricing and
+                  secure payments.
                 </p>
 
                 <DestinationSearchBar />
               </div>
 
               <div className="lg:col-span-5">
-                <ItineraryPreviewCard />
+                <ItineraryPreviewCard tour={featured} loading={tours.loading} />
               </div>
             </div>
           </div>
@@ -122,89 +129,67 @@ export default function LandingPage() {
                 Popular Destinations & Tours
               </h2>
             </div>
-            <Link href="/planner">
+            <Link href="/tours">
               <Button
                 variant="primary"
                 size="sm"
                 rightIcon={<Compass className="h-4 w-4" />}
               >
-                Custom Trip
+                All Tours
               </Button>
             </Link>
           </div>
 
-          <div className="mt-8 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {POPULAR_DESTINATIONS.map((dest) => (
-              <Card
-                key={dest.slug}
-                hoverable
-                padding="none"
-                className="group flex flex-col overflow-hidden"
-              >
-                <div className="relative h-44 sm:h-48">
-                  <DestinationArtwork
-                    slug={dest.slug}
-                    label={dest.region}
-                    alt={`${dest.name}, ${dest.country}`}
-                    className="h-full w-full"
-                  />
-                  <div className="absolute left-3.5 top-3.5 rounded-full bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white backdrop-blur-xs">
-                    {dest.bestSeason}
-                  </div>
-                  <div className="absolute bottom-3 right-3.5 rounded-xl bg-white/95 px-2.5 py-1 font-mono text-xs font-semibold text-foreground shadow-xs">
-                    ~${dest.avgDailyBudgetUsd}/day
-                  </div>
-                </div>
-
-                <div className="flex flex-1 flex-col justify-between p-4 sm:p-5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-base font-semibold text-foreground sm:text-lg">
-                        {dest.name}
-                      </h3>
-                      <span className="font-mono text-xs text-foreground-muted">
-                        {dest.recommendedDays}d tour
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs leading-relaxed text-foreground-muted sm:text-sm">
-                      {dest.tagline}
-                    </p>
-
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {dest.highlights.map((item) => (
-                        <span
-                          key={item}
-                          className="inline-flex items-center gap-1 rounded-lg bg-surface-muted px-2 py-1 text-[11px] font-medium text-foreground-muted"
-                        >
-                          <MapPin className="h-2.5 w-2.5 text-accent" />
-                          {item}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-border pt-3.5">
-                    <span className="text-xs text-foreground-muted">
-                      {dest.country}
-                    </span>
-                    <Link
-                      href={`/planner?destination=${encodeURIComponent(
-                        `${dest.name}, ${dest.country}`
-                      )}`}
-                    >
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        rightIcon={<ArrowRight className="h-3.5 w-3.5" />}
-                      >
-                        Plan Route
-                      </Button>
-                    </Link>
-                  </div>
-                </div>
-              </Card>
-            ))}
+          <div className="mt-8">
+            {tours.loading ? (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <Skeleton key={i} className="h-80 w-full rounded-2xl" />
+                ))}
+              </div>
+            ) : tours.error ? (
+              <ErrorState message={tours.error} onRetry={tours.reload} />
+            ) : tours.data && tours.data.items.length > 0 ? (
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {tours.data.items.map((tour) => (
+                  <TourCard key={tour.id} tour={tour} />
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-foreground-muted">
+                No tours are published yet. Check back soon.
+              </p>
+            )}
           </div>
+
+          {destinations.data && destinations.data.items.length > 0 && (
+            <div className="mt-10">
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-foreground-muted">
+                Browse by destination
+              </h3>
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                {destinations.data.items.map((dest) => (
+                  <Link
+                    key={dest.name}
+                    href={`/destinations/${encodeURIComponent(dest.name)}`}
+                    className="group relative h-28 overflow-hidden rounded-2xl border border-border"
+                  >
+                    <DestinationArtwork
+                      slug={artworkSlugFor(dest.name)}
+                      alt={dest.name}
+                      className="h-full w-full"
+                    />
+                    <div className="absolute inset-x-3 bottom-2.5 text-white">
+                      <p className="text-sm font-semibold leading-tight">{dest.name}</p>
+                      <p className="text-[11px] text-white/80">
+                        {dest.tour_count} {dest.tour_count === 1 ? "tour" : "tours"}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* Compact Features Strip */}
@@ -215,13 +200,13 @@ export default function LandingPage() {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
               <h2 className="text-2xl font-bold tracking-tight text-foreground">
-                Built for Real Routes
+                Book with Confidence
               </h2>
               <Link
-                href="/dashboard"
+                href="/destinations"
                 className="text-xs font-semibold text-accent hover:underline"
               >
-                View Sample Dashboard →
+                Explore destinations →
               </Link>
             </div>
 
@@ -251,11 +236,11 @@ export default function LandingPage() {
           <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-foreground px-6 py-9 text-white sm:px-10 lg:flex-row lg:items-center">
             <div className="space-y-1.5">
               <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-                Ready to build your Pakistan itinerary?
+                Want a trip built around you?
               </h2>
               <p className="text-sm text-white/75">
-                Start in the Trip Planner or explore pre-built Hunza, Skardu,
-                Lahore, and Swat routes.
+                Tell the AI planner your budget, dates and interests, or book
+                one of our guided tours.
               </p>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -268,13 +253,13 @@ export default function LandingPage() {
                   Open Planner
                 </Button>
               </Link>
-              <Link href="/dashboard">
+              <Link href="/tours">
                 <Button
                   variant="outline"
                   size="md"
                   className="border-white/25 bg-white/10 text-white hover:bg-white/20 hover:text-white"
                 >
-                  Dashboard
+                  Browse Tours
                 </Button>
               </Link>
             </div>

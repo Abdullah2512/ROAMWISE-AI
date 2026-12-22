@@ -6,7 +6,7 @@ import { Compass, ArrowUpRight } from "lucide-react";
 import { useRoamWise } from "@/context/RoamWiseProvider";
 
 export function Footer() {
-  const { backendStatus, backendMessage } = useRoamWise();
+  const { backendStatus, backendMessage, user } = useRoamWise();
 
   return (
     <footer className="no-print mt-auto border-t border-border bg-surface">
@@ -22,8 +22,8 @@ export function Footer() {
               </span>
             </Link>
             <p className="max-w-xs text-xs leading-relaxed text-foreground-muted">
-              Route-first travel planning for Pakistan and beyond—clear budgets,
-              daily schedules, and FastAPI integration.
+              Curated Pakistan tours with live departures, secure booking,
+              and an AI travel planner for custom routes.
             </p>
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-background px-3 py-1 text-xs">
               <span
@@ -43,30 +43,27 @@ export function Footer() {
 
           <div className="md:col-span-2 space-y-2.5">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-foreground">
-              Workspace
+              Explore
             </h3>
             <ul className="space-y-2 text-xs text-foreground-muted">
               <li>
-                <Link href="/dashboard" className="hover:text-foreground">
-                  Dashboard
+                <Link href="/tours" className="hover:text-foreground">
+                  All Tours
+                </Link>
+              </li>
+              <li>
+                <Link href="/destinations" className="hover:text-foreground">
+                  Destinations
                 </Link>
               </li>
               <li>
                 <Link href="/planner" className="hover:text-foreground">
-                  Trip Planner
+                  AI Trip Planner
                 </Link>
               </li>
               <li>
-                <Link
-                  href="/trips/trip-hunza-karakoram"
-                  className="hover:text-foreground"
-                >
-                  Hunza Itinerary
-                </Link>
-              </li>
-              <li>
-                <Link href="/profile" className="hover:text-foreground">
-                  Profile
+                <Link href="/dashboard" className="hover:text-foreground">
+                  My Bookings
                 </Link>
               </li>
             </ul>
@@ -77,19 +74,29 @@ export function Footer() {
               Account
             </h3>
             <ul className="space-y-2 text-xs text-foreground-muted">
-              <li>
-                <Link href="/sign-in" className="hover:text-foreground">
-                  Sign In
-                </Link>
-              </li>
-              <li>
-                <Link href="/sign-up" className="hover:text-foreground">
-                  Sign Up
-                </Link>
-              </li>
+              {user ? (
+                <li>
+                  <Link href="/profile" className="hover:text-foreground">
+                    Profile &amp; Security
+                  </Link>
+                </li>
+              ) : (
+                <>
+                  <li>
+                    <Link href="/sign-in" className="hover:text-foreground">
+                      Sign In
+                    </Link>
+                  </li>
+                  <li>
+                    <Link href="/sign-up" className="hover:text-foreground">
+                      Sign Up
+                    </Link>
+                  </li>
+                </>
+              )}
               <li>
                 <Link href="/forgot-password" className="hover:text-foreground">
-                  Reset Password
+                  Account Help
                 </Link>
               </li>
             </ul>
@@ -101,14 +108,14 @@ export function Footer() {
             </h3>
             <ul className="space-y-2 text-xs text-foreground-muted">
               {[
-                { name: "Hunza Valley", q: "Hunza Valley, Pakistan" },
-                { name: "Skardu & Deosai", q: "Skardu & Deosai, Pakistan" },
-                { name: "Swat & Malam Jabba", q: "Swat & Malam Jabba, Pakistan" },
-                { name: "Naran & Kaghan", q: "Naran & Kaghan, Pakistan" },
+                { name: "Hunza Valley", q: "hunza" },
+                { name: "Skardu & Deosai", q: "skardu" },
+                { name: "Swat & Kalam", q: "swat" },
+                { name: "Naran & Kaghan", q: "naran" },
               ].map((dest) => (
                 <li key={dest.name}>
                   <Link
-                    href={`/planner?destination=${encodeURIComponent(dest.q)}`}
+                    href={`/tours?search=${encodeURIComponent(dest.q)}`}
                     className="inline-flex items-center gap-1 hover:text-accent"
                   >
                     <span>{dest.name}</span>

@@ -28,11 +28,11 @@ const jetbrainsMono = JetBrains_Mono({
 
 export const metadata: Metadata = {
   title: {
-    default: "RoamWise AI — Intelligent Itinerary & Route Studio",
+    default: "RoamWise AI — Pakistan Tours & AI Trip Planner",
     template: "%s | RoamWise AI",
   },
   description:
-    "Design cohesive, walkable multi-day travel itineraries with transparent budgets, route sequencing, and effortless replanning.",
+    "Book guided tours across Pakistan — Hunza, Skardu, Swat and more — pay securely, and plan custom trips with an AI travel planner.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

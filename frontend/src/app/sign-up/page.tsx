@@ -1,21 +1,19 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { AuthLayout } from "@/components/auth/AuthLayout";
+import { AlertBox } from "@/components/ui/AlertBox";
 import { Button } from "@/components/ui/Button";
-import { Input, Select } from "@/components/ui/Input";
+import { Input } from "@/components/ui/Input";
 import { useRoamWise } from "@/context/RoamWiseProvider";
-import { ApiError, authService } from "@/lib/api";
-import type { TravelPace } from "@/types/travel";
+import { describeError } from "@/lib/api";
+import { safeNextPath } from "@/lib/navigation";
+import { authService } from "@/lib/services";
 
-function getPasswordStrength(pw: string): {
-  score: number;
-  label: string;
-  color: string;
-} {
+function getPasswordStrength(pw: string): { score: number; label: string; color: string } {
   let score = 0;
   if (pw.length >= 8) score++;
   if (/[A-Z]/.test(pw)) score++;
@@ -29,111 +27,68 @@ function getPasswordStrength(pw: string): {
   return { score: 4, label: "Strong", color: "bg-emerald-500" };
 }
 
-export default function SignUpPage() {
+function SignUpForm() {
   const router = useRouter();
-  const { completeAuthSession, updateSettings, pushToast } = useRoamWise();
+  const next = safeNextPath(useSearchParams().get("next"));
+  const { signIn, pushToast } = useRoamWise();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [travelStyle, setTravelStyle] = useState<TravelPace>("balanced");
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [apiError, setApiError] = useState<string | null>(null);
-  const [canContinueLocal, setCanContinueLocal] = useState(false);
 
   const strength = useMemo(() => getPasswordStrength(password), [password]);
 
   const validate = () => {
-    const next: Record<string, string> = {};
-    if (fullName.trim().length < 2) {
-      next.fullName = "Enter your full name.";
-    }
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      next.email = "Enter a valid email address.";
-    }
-    if (password.length < 8) {
-      next.password = "Use at least 8 characters.";
-    }
-    if (!acceptedTerms) {
-      next.terms = "Please accept the workspace terms to continue.";
-    }
-    setErrors(next);
-    return Object.keys(next).length === 0;
+    const nextErrors: Record<string, string> = {};
+    if (fullName.trim().length < 2) nextErrors.fullName = "Enter your full name.";
+    if (fullName.trim().length > 100) nextErrors.fullName = "Use 100 characters or fewer.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()))
+      nextErrors.email = "Enter a valid email address.";
+    if (password.length < 8) nextErrors.password = "Use at least 8 characters.";
+    if (password.length > 128) nextErrors.password = "Use 128 characters or fewer.";
+    if (!acceptedTerms) nextErrors.terms = "Please accept the booking terms to continue.";
+    setErrors(nextErrors);
+    return Object.keys(nextErrors).length === 0;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setApiError(null);
-    setCanContinueLocal(false);
     if (!validate()) return;
-
     setLoading(true);
     try {
-      const response = await authService.signUp({
-        fullName: fullName.trim(),
+      await authService.register({
+        full_name: fullName.trim(),
         email: email.trim(),
         password,
-        travelStyle,
       });
-      completeAuthSession(
-        response.user ?? {
-          fullName: fullName.trim(),
-          email: email.trim(),
-        },
-        response.access_token
-      );
-      updateSettings({ defaultPace: travelStyle });
+      await signIn(email.trim(), password);
       pushToast({
         variant: "success",
         title: "Account created",
-        description: "Your travel preferences are ready.",
+        description: "You're signed in and ready to book.",
       });
-      router.push("/dashboard");
+      router.push(next ?? "/tours");
     } catch (error) {
-      if (error instanceof ApiError && (error.isNetworkError || error.isNotImplemented)) {
-        setApiError(
-          error.isNotImplemented
-            ? "FastAPI /api/auth/register endpoint is not implemented yet on the backend."
-            : "Unable to reach the FastAPI server right now."
-        );
-        setCanContinueLocal(true);
-      } else {
-        setApiError(
-          error instanceof Error ? error.message : "Could not create account."
-        );
-      }
-    } finally {
+      setApiError(describeError(error, "Could not create your account."));
       setLoading(false);
     }
-  };
-
-  const handleCreateLocalProfile = () => {
-    completeAuthSession({
-      fullName: fullName.trim() || "Amina Tariq",
-      email: email.trim() || "amina.tariq@roamwise.pk",
-    });
-    updateSettings({ defaultPace: travelStyle });
-    pushToast({
-      variant: "info",
-      title: "Local workspace initialized",
-      description: "Profile saved locally until FastAPI registration is wired.",
-    });
-    router.push("/dashboard");
   };
 
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="Save itineraries, travel preferences, and budgets."
+      subtitle="Book Pakistan tours, pay securely and save AI travel plans."
       footer={
         <span>
           Already have an account?{" "}
           <Link
-            href="/sign-in"
+            href={next ? `/sign-in?next=${encodeURIComponent(next)}` : "/sign-in"}
             className="font-semibold text-accent hover:underline"
           >
             Sign in
@@ -141,30 +96,7 @@ export default function SignUpPage() {
         </span>
       }
     >
-      {apiError && (
-        <div
-          role="alert"
-          className="rounded-2xl border border-coral/30 bg-coral/8 p-4 text-xs text-foreground"
-        >
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-coral" />
-            <div className="space-y-2">
-              <p className="font-semibold text-coral">Registration Notice</p>
-              <p className="leading-relaxed text-foreground-muted">{apiError}</p>
-              {canContinueLocal && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCreateLocalProfile}
-                >
-                  Save Profile Locally & Enter Dashboard
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      {apiError && <AlertBox title="Registration failed">{apiError}</AlertBox>}
 
       <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <Input
@@ -172,7 +104,7 @@ export default function SignUpPage() {
           label="Full Name"
           type="text"
           autoComplete="name"
-          placeholder="Amina Tariq"
+          placeholder="Your full name"
           value={fullName}
           onChange={(e) => setFullName(e.target.value)}
           error={errors.fullName}
@@ -184,7 +116,7 @@ export default function SignUpPage() {
           label="Email Address"
           type="email"
           autoComplete="email"
-          placeholder="elena@example.com"
+          placeholder="you@example.com"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           error={errors.email}
@@ -209,11 +141,7 @@ export default function SignUpPage() {
                 className="rounded-lg p-1.5 text-foreground-muted transition hover:text-foreground cursor-pointer"
                 aria-label={showPassword ? "Hide password" : "Show password"}
               >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
             }
           />
@@ -236,17 +164,6 @@ export default function SignUpPage() {
           )}
         </div>
 
-        <Select
-          id="signup-style"
-          label="Preferred Travel Pace"
-          value={travelStyle}
-          onChange={(e) => setTravelStyle(e.target.value as TravelPace)}
-        >
-          <option value="relaxed">Relaxed · Slow mornings & 2–3 stops/day</option>
-          <option value="balanced">Balanced · Structured highlights & downtime</option>
-          <option value="fast">Fast-Paced · Maximum sights & packed routes</option>
-        </Select>
-
         <div>
           <label className="inline-flex items-start gap-2.5 text-xs text-foreground-muted cursor-pointer">
             <input
@@ -256,25 +173,26 @@ export default function SignUpPage() {
               className="mt-0.5 h-4 w-4 rounded border-border accent-accent"
             />
             <span>
-              I agree to store my travel workspace preferences locally and sync
-              with the configured RoamWise FastAPI service.
+              I agree that bookings are confirmed only after payment is
+              verified, and that RoamWise stores my account and booking details
+              to manage my trips.
             </span>
           </label>
-          {errors.terms && (
-            <p className="mt-1 text-xs font-medium text-coral">{errors.terms}</p>
-          )}
+          {errors.terms && <p className="mt-1 text-xs font-medium text-coral">{errors.terms}</p>}
         </div>
 
-        <Button
-          type="submit"
-          variant="primary"
-          size="lg"
-          loading={loading}
-          className="w-full"
-        >
+        <Button type="submit" variant="primary" size="lg" loading={loading} className="w-full">
           Create Account
         </Button>
       </form>
     </AuthLayout>
+  );
+}
+
+export default function SignUpPage() {
+  return (
+    <Suspense>
+      <SignUpForm />
+    </Suspense>
   );
 }

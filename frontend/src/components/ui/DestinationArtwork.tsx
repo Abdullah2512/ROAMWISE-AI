@@ -2,6 +2,8 @@ import React from "react";
 
 interface DestinationArtworkProps {
   slug: string;
+  /** Optional tour photo URL from the API; falls back to the bundled photo. */
+  src?: string;
   label?: string;
   alt?: string;
   className?: string;
@@ -22,11 +24,12 @@ const DESTINATION_PHOTOS: Record<string, string> = {
 
 export function DestinationArtwork({
   slug,
+  src,
   label,
   alt,
   className = "",
 }: DestinationArtworkProps) {
-  const photoSrc = DESTINATION_PHOTOS[slug] ?? DESTINATION_PHOTOS.hunza;
+  const photoSrc = src || DESTINATION_PHOTOS[slug] || DESTINATION_PHOTOS.hunza;
 
   return (
     <div
