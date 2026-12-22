@@ -331,6 +331,14 @@ class IntegrationFixTests(unittest.TestCase):
             )
         self.assertEqual(too_long.exception.status_code, 422)
 
+    def test_admin_can_read_hidden_tour(self) -> None:
+        self.tour.is_active = False
+        self.db.commit()
+        with self.assertRaises(HTTPException) as public:
+            tours.get_tour(self.tour.id, self.db)
+        self.assertEqual(public.exception.status_code, 404)
+        self.assertEqual(tours.get_admin_tour(self.tour.id, self.db, self.admin).id, self.tour.id)
+
     # --- Bookings: complete ----------------------------------------------
 
     def test_complete_requires_confirmed_and_past_departure(self) -> None:

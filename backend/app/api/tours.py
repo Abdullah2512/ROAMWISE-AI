@@ -181,6 +181,16 @@ def list_admin_tours(
     return TourPage(items=tours, total=total, page=page, page_size=page_size)
 
 
+@router.get("/admin/tours/{tour_id}", response_model=TourRead)
+def get_admin_tour(
+    tour_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin),
+) -> Tour:
+    """Any tour, published or hidden, for editing in the admin dashboard."""
+    return _get_tour_or_404(db, tour_id)
+
+
 @router.get("/tours/{tour_id}", response_model=TourRead)
 def get_tour(tour_id: int, db: Session = Depends(get_db)) -> Tour:
     tour = db.scalar(
