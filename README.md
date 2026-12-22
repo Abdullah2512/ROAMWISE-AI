@@ -63,6 +63,60 @@ pnpm dev
 Customers sign up in the app. Administrators sign in with the account made by
 `create_admin` and land on `/admin`.
 
+### Quick start on Windows (PowerShell)
+
+Run each block in its own terminal, starting from the repository root.
+
+**Terminal 1: database and API**
+
+```powershell
+docker compose up -d
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+# Open backend\.env and set JWT_SECRET_KEY. To generate a value:
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+python -m alembic upgrade head
+python -m app.scripts.seed_catalog
+python -m app.scripts.create_admin --email admin@example.com --name "RoamWise Admin"
+uvicorn app.main:app --reload --port 8000
+```
+
+**Terminal 2: web app**
+
+```powershell
+cd frontend
+pnpm install
+Copy-Item .env.example .env.local
+pnpm dev
+```
+
+Open http://localhost:3000. The API docs are at http://localhost:8000/docs.
+
+On later runs, only these steps are needed:
+
+1. Run `docker compose up -d`.
+2. In `backend`, run `.\.venv\Scripts\Activate.ps1`, then `uvicorn app.main:app --reload --port 8000`.
+3. In `frontend`, run `pnpm dev`.
+
+### Troubleshooting
+
+- **The footer shows "API unreachable"**: the backend is not running, or
+  `NEXT_PUBLIC_API_URL` in `frontend/.env.local` is wrong. Restart `pnpm dev`
+  after changing that file.
+- **Port 5434 is already in use**: set `ROAMWISE_DB_PORT` to a free port
+  before running `docker compose up -d`, and change the port in `DATABASE_URL`
+  to match.
+- **`Activate.ps1` is blocked**: run
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+- **A browser request fails with a CORS error**: `FRONTEND_URL` in
+  `backend/.env` must include the address the app is opened from, for example
+  `http://localhost:3000`.
+- **Card payments or the AI planner say "not configured"**: this is expected
+  until their keys are set (see below).
+
 ## Optional integrations
 
 The features below stay switched off until their keys are set. Until then the
